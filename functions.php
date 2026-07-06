@@ -255,10 +255,8 @@ function pulse_press_the_title( $before = '<h2>', $after = '</h2>', $returner = 
 
 	// Clean up links in the title
 	if ( false !== strpos( $title, 'http' ) )  {
-		$split = @str_split( $content, strpos( $content, 'http' ) );
-		$content = $split[0];
-		$split2 = @str_split( $title, strpos( $title, 'http' ) );
-		$title = $split2[0];
+		$content = substr( $content, 0, strpos( $content, 'http' ) );
+		$title   = substr( $title, 0, strpos( $title, 'http' ) );
 	}
 
 	// Avoid processing an empty title
