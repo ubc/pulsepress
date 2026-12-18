@@ -135,7 +135,13 @@ class PulsePress_Recent_Comments extends WP_Widget {
 			return $cache[$num_to_show];
 		}
 				
-		$comments = (array)$wpdb->get_results("SELECT * FROM $wpdb->comments WHERE comment_approved = '1' ORDER BY comment_date_gmt DESC LIMIT $num_to_show");
+		$num_to_show = max( 1, min( absint( $num_to_show ), 50 ) );
+		$comments = (array) $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT c.* FROM {$wpdb->comments} AS c INNER JOIN {$wpdb->posts} AS p ON p.ID = c.comment_post_ID WHERE p.post_status = 'publish' AND p.post_password = '' AND c.comment_approved = '1' ORDER BY c.comment_date_gmt DESC LIMIT %d",
+				$num_to_show
+			)
+		);
 			
 		$cache[$num_to_show] = $comments;
 		wp_cache_add( 'pulse_press_recent_comments', $cache, 'widget' );
@@ -147,36 +153,36 @@ class PulsePress_Recent_Comments extends WP_Widget {
 		
 		if ( !$comment->comment_author ) $comment->comment_author = __( 'Anonymous', 'pulse_press' );
 		$author_name = $comment->comment_author;
-		$author_html = $comment->comment_author;
+		$author_html = esc_html( $comment->comment_author );
 		
 		$excerpt = wp_html_excerpt( $author_name, 20 );
-		if ( $author_name != $excerpt ) $author_name = $author_excerpt.'&hellip;';
+		if ( $author_name != $excerpt ) $author_name = $excerpt.'&hellip;';
 
 		$avatar = $no_avatar? '' : get_avatar( $comment, $avatar_size );
 		
 		$comment_author_url = $comment->comment_author_url ? esc_url( $comment->comment_author_url ) : '';
 		if ( $comment_author_url ) {
 			$avatar = "<a href='$comment_author_url' rel='nofollow'>$avatar</a>";
-			// entitities in comment author are kept escaped in the db and tags are not allowed, so no need of HTML escaping here
-			$author_html = "<a href='$comment_author_url' rel='nofollow'>$author_name</a>";
+			$author_html = "<a href='$comment_author_url' rel='nofollow'>" . esc_html( $author_name ) . "</a>";
 		}
 		
 		$author_name = esc_attr( $author_name );
+		$avatar_size_int = absint( $avatar_size );
 		
 		$row  = "<tr>";
-		if ( !$no_avatar) $row .= "<td title='$author_name' class='avatar' style='height: ${avatar_size}px; width: ${avatar_size}px'>" . $avatar . '</td>';
+		if ( !$no_avatar) $row .= "<td title='$author_name' class='avatar' style='height: {$avatar_size_int}px; width: {$avatar_size_int}px'>" . $avatar . '</td>';
 
 		$post_title = esc_html( strip_tags( get_the_title( $comment->comment_post_ID ) ) );
 		$excerpt = wp_html_excerpt( $post_title, 30 );
 		if ( $post_title != $excerpt ) $post_title = $excerpt.'&hellip;';
 
-		$comment_content = strip_tags( $comment->comment_content );
+		$comment_content = wp_strip_all_tags( html_entity_decode( (string) $comment->comment_content, ENT_QUOTES, 'UTF-8' ) );
 		$excerpt = wp_html_excerpt( $comment_content, 50 );
 		if ( $comment_content != $excerpt ) $comment_content = $excerpt.'&hellip;';
 
-		$comment_url = PulsePress_Recent_Comments::static_comment_url_maybe_local( $comment );
+		$comment_url = esc_url( PulsePress_Recent_Comments::static_comment_url_maybe_local( $comment ) );
 
-		$row .= sprintf( '<td class="text">'.__( "%s on <a href='%s' class='tooltip' title='%s'>%s</a>" , 'pulse_press' ) . '</td></tr>', $author_html, $comment_url, esc_attr($comment_content), $post_title );
+		$row .= sprintf( '<td class="text">'.__( "%s on <a href='%s' class='tooltip' title='%s'>%s</a>" , 'pulse_press' ) . '</td></tr>', $author_html, $comment_url, htmlspecialchars( $comment_content, ENT_QUOTES, 'UTF-8' ), $post_title );
 		return $row;
 	}
 
@@ -185,36 +191,36 @@ class PulsePress_Recent_Comments extends WP_Widget {
 		
 		if ( !$comment->comment_author ) $comment->comment_author = __( 'Anonymous', 'pulse_press' );
 		$author_name = $comment->comment_author;
-		$author_html = $comment->comment_author;
+		$author_html = esc_html( $comment->comment_author );
 		
 		$excerpt = wp_html_excerpt( $author_name, 20 );
-		if ( $author_name != $excerpt ) $author_name = $author_excerpt.'&hellip;';
+		if ( $author_name != $excerpt ) $author_name = $excerpt.'&hellip;';
 
 		$avatar = $no_avatar? '' : get_avatar( $comment, $avatar_size );
 		
 		$comment_author_url = $comment->comment_author_url ? esc_url( $comment->comment_author_url ) : '';
 		if ( $comment_author_url ) {
 			$avatar = "<a href='$comment_author_url' rel='nofollow'>$avatar</a>";
-			// entitities in comment author are kept escaped in the db and tags are not allowed, so no need of HTML escaping here
-			$author_html = "<a href='$comment_author_url' rel='nofollow'>$author_name</a>";
+			$author_html = "<a href='$comment_author_url' rel='nofollow'>" . esc_html( $author_name ) . "</a>";
 		}
 		
 		$author_name = esc_attr( $author_name );
+		$avatar_size_int = absint( $avatar_size );
 		
 		$row  = "<tr>";
-		if ( !$no_avatar) $row .= "<td title='$author_name' class='avatar' style='height: ${avatar_size}px; width: ${avatar_size}px'>" . $avatar . '</td>';
+		if ( !$no_avatar) $row .= "<td title='$author_name' class='avatar' style='height: {$avatar_size_int}px; width: {$avatar_size_int}px'>" . $avatar . '</td>';
 
 		$post_title = esc_html( strip_tags( get_the_title( $comment->comment_post_ID ) ) );
 		$excerpt = wp_html_excerpt( $post_title, 30 );
 		if ( $post_title != $excerpt ) $post_title = $excerpt.'&hellip;';
 
-		$comment_content = strip_tags( $comment->comment_content );
+		$comment_content = wp_strip_all_tags( html_entity_decode( (string) $comment->comment_content, ENT_QUOTES, 'UTF-8' ) );
 		$excerpt = wp_html_excerpt( $comment_content, 50 );
 		if ( $comment_content != $excerpt ) $comment_content = $excerpt.'&hellip;';
 
-		$comment_url = PulsePress_Recent_Comments::static_comment_url_maybe_local( $comment );
+		$comment_url = esc_url( PulsePress_Recent_Comments::static_comment_url_maybe_local( $comment ) );
 
-		$row .= sprintf( '<td class="text">'.__( "%s on <a href='%s' class='tooltip' title='%s'>%s</a>" , 'pulse_press' ) . '</td></tr>', $author_html, $comment_url, esc_attr($comment_content), $post_title );
+		$row .= sprintf( '<td class="text">'.__( "%s on <a href='%s' class='tooltip' title='%s'>%s</a>" , 'pulse_press' ) . '</td></tr>', $author_html, $comment_url, htmlspecialchars( $comment_content, ENT_QUOTES, 'UTF-8' ), $post_title );
 		return $row;
 	}
 }

@@ -1,4 +1,7 @@
 <?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 add_action( 'init', array( 'PulsePressJS', 'init' ) );
 
@@ -6,8 +9,8 @@ class PulsePressJS {
 	
 	static function init() {
 		if ( !is_admin() ) {
-			add_action( 'wp_print_scripts', array( 'PulsePressJS', 'enqueue_scripts' ) );
-			add_action( 'wp_print_styles', array( 'PulsePressJS', 'enqueue_styles' ) );
+			add_action( 'wp_enqueue_scripts', array( 'PulsePressJS', 'enqueue_scripts' ) );
+			add_action( 'wp_enqueue_scripts', array( 'PulsePressJS', 'enqueue_styles' ) );
 		}
 		add_action( 'wp_head', array( 'PulsePressJS', 'print_options' ));
 	}
@@ -28,35 +31,31 @@ class PulsePressJS {
 		wp_enqueue_script( 'comment-reply' );
 
 		if ( is_user_logged_in() ) {
-			$users = get_users();
-			
-			$authordata_stash = $authordata;
-				
-			foreach($users as $person):
-				$authordata = $person;
-				$authordata->data->ID = $person->ID;
-				// var_dump($person);
-				$the_author =  apply_filters('the_author', is_object($authordata) ? $authordata->display_name : null);
-				$people[] = array( "@".$person->user_login, $the_author, get_avatar( $person->ID, 16 ) );
-			endforeach;
-			
-			$authordata = $authordata_stash;
+			$people = array();
+			if ( pulse_press_user_can_post() ) {
+				$users = get_users(
+					array(
+						'number' => 200,
+						'fields' => array( 'ID', 'user_login', 'display_name' ),
+					)
+				);
+				foreach ( $users as $person ) {
+					$people[] = array(
+						esc_html( '@' . $person->user_login ),
+						esc_html( $person->display_name ),
+						'',
+					);
+				}
+			}
+
 			wp_enqueue_script( 'suggest' );
-			wp_enqueue_script( 'jeditable', PULSEPRESS_JS_URL . '/jquery.jeditable.min.js', array( 'jquery' )  );
-			wp_enqueue_script( 'inner-autocomplete', PULSEPRESS_JS_URL . '/inner-autocomplete.js', array( 'jquery' )  );
-			wp_enqueue_script( 'mention', PULSEPRESS_JS_URL . '/mention.js', array( 'jquery', 'inner-autocomplete' )  );
-			wp_localize_script( 'mention', 'PP_users', $people);
-			
-			if(pulse_press_get_option( 'show_twitter' ) && pulse_press_get_option( 'bitly_user') && pulse_press_get_option( 'bitly_api')) {
-				wp_enqueue_script( 'pp_shortner',PULSEPRESS_JS_URL . '/shortner.js', array( 'jquery','pulse_pressjs' ) );
-				wp_localize_script( 'pp_shortner', 'pp_shortner', array(
-  				'user' => pulse_press_display_option( pulse_press_get_option( 'bitly_user'),'',false),
-            	'api' => pulse_press_display_option( pulse_press_get_option( 'bitly_api'),'',false)
-				));	
-			} //bust the cache here
+			wp_enqueue_script( 'jeditable', PULSEPRESS_JS_URL . '/jquery.jeditable.min.js', array( 'jquery' ), '1.6.2', true );
+			wp_enqueue_script( 'inner-autocomplete', PULSEPRESS_JS_URL . '/inner-autocomplete.js', array( 'jquery' ), '1.4.1', true );
+			wp_enqueue_script( 'mention', PULSEPRESS_JS_URL . '/mention.js', array( 'jquery', 'inner-autocomplete' ), '1.3.15', true );
+			wp_localize_script( 'mention', 'PP_users', $people );
 		}
-		if(!is_page()){
-			wp_enqueue_script( 'pulse_pressjs', PULSEPRESS_JS_URL . '/pulse_press.min.js', array( 'jquery', 'utils' ), filemtime(PULSEPRESS_JS_PATH . '/pulse_press.min.js' ) );
+		if ( ! is_page() ) {
+			wp_enqueue_script( 'pulse_pressjs', PULSEPRESS_JS_URL . '/pulse_press.min.js', array( 'jquery', 'utils' ), '1.3.15', true );
 		}
 		
 		
@@ -93,9 +92,9 @@ class PulsePressJS {
 			'show_twitter' => pulse_press_get_option('show_twitter')
 		));
 			
-		wp_enqueue_script( 'pulsepress_scrollit', PULSEPRESS_JS_URL .'/jquery.scrollTo-min.js', array( 'jquery' )  );
+		wp_enqueue_script( 'pulsepress_scrollit', PULSEPRESS_JS_URL .'/jquery.scrollTo-min.js', array( 'jquery' ), '1.4.2', true );
 
-		wp_enqueue_script( 'pulsepress_wp-locale', PULSEPRESS_JS_URL . '/wp-locale.js', array(), 12 );
+		wp_enqueue_script( 'pulsepress_wp-locale', PULSEPRESS_JS_URL . '/wp-locale.js', array(), '12', true );
 
 		// the localization functinality can't handle objects, that's why
 		// we are using poor man's hash maps here -- using prefixes of the variable names
@@ -111,7 +110,9 @@ class PulsePressJS {
 	}
 	
 	static function print_options() {
-		get_currentuserinfo();
+		global $wp;
+		wp_get_current_user();
+		$current_url = home_url( add_query_arg( array(), isset( $wp->request ) ? $wp->request : '' ) );
 		$page_options['nonce']= wp_create_nonce( 'ajaxnonce' );
 		$page_options['pulse_press_updates'] = 1;
 		$page_options['pulse_press_comments_updates'] = 1;
@@ -124,7 +125,7 @@ class PulsePressJS {
 		$page_options['is_front_page'] = (int)is_front_page();
 		$page_options['is_first_front_page'] = (int)(is_front_page() && !is_paged() );
 		$page_options['is_user_logged_in'] = (int)is_user_logged_in();
-		$page_options['login_url'] = wp_login_url( ( ( !empty($_SERVER['HTTPS'] ) && strtolower($_SERVER['HTTPS']) == 'on' ) ? 'https://' : 'http://' ) . $_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'] );
+		$page_options['login_url'] = wp_login_url( $current_url );
 ?>
 	<script type="text/javascript">
 		// <![CDATA[
@@ -154,8 +155,8 @@ class PulsePressJS {
 		endif;?>
 		var updateRate = "30000"; // 30 seconds
 		var nonce = "<?php echo esc_js( $page_options['nonce'] ); ?>";
-		var login_url = "<?php echo $page_options['login_url'] ?>";
-		var templateDir  = "<?php esc_js( get_template_directory_uri() ); ?>";
+		var login_url = "<?php echo esc_js( $page_options['login_url'] ); ?>";
+		var templateDir  = "<?php echo esc_js( get_template_directory_uri() ); ?>";
 		var isFirstFrontPage = <?php echo $page_options['is_first_front_page'] ?>;
 		var isFrontPage = <?php echo $page_options['is_front_page'] ?>;
 		var isSingle = <?php echo $page_options['is_single'] ?>;
@@ -171,7 +172,7 @@ class PulsePressJS {
 		var inlineEditPosts =  <?php echo $page_options['pulse_press_inlineedit'] ?>;
 		var inlineEditComments =  <?php echo $page_options['pulse_press_comments_inlineedit'] ?>;
 		var wpUrl = "<?php echo esc_js( site_url() ); ?>";
-		var rssUrl = "<?php esc_js( get_bloginfo( 'rss_url' ) ); ?>";
+		var rssUrl = "<?php echo esc_js( get_bloginfo( 'rss_url' ) ); ?>";
 		var pageLoadTime = "<?php echo gmdate( 'Y-m-d H:i:s' ); ?>";
 		var latestPermalink = "<?php echo esc_js( pulse_press_latest_post_permalink() ); ?>";
 		var original_title = document.title;

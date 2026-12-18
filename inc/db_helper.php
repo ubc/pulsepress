@@ -1,10 +1,16 @@
-<?php 
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 function pulse_press_install() {
 	
 	global $wpdb, $pulse_press_options;
-	if(PULSEPRESS_DB_VERSION > pulse_press_get_option( 'db_version') ):
-		$pulse_press_options = pulse_press_update_settings_to_new_settings();
+	$installed_version = (int) pulse_press_get_option( 'db_version' );
+	if ( PULSEPRESS_DB_VERSION > $installed_version ) :
+		if ( $installed_version < 6 ) {
+			$pulse_press_options = pulse_press_update_settings_to_new_settings();
+		}
 		$pulse_press_db_table = PULSEPRESS_DB_TABLE;
 				
 		$sql = "CREATE TABLE " . $pulse_press_db_table . " (
@@ -13,9 +19,11 @@ function pulse_press_install() {
 				user_id tinytext NOT NULL,
 				counter bigint(11) DEFAULT '1' NOT NULL,
 				date TIMESTAMP NOT NULL,
-				date_gmt DATETIME  DEFAULT '0000-00-00 00:00:00' NOT NULL,
+				date_gmt DATETIME DEFAULT '1970-01-01 00:00:00' NOT NULL,
 				type VARCHAR(64) NOT NULL,
-				UNIQUE KEY id (id)
+				UNIQUE KEY id (id),
+				KEY type_post_user (type(32), post_id, user_id(20)),
+				KEY type_date (type(32), date_gmt)
 				);";
 		
 		require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
@@ -24,19 +32,29 @@ function pulse_press_install() {
 		pulse_press_update_option( 'db_version', PULSEPRESS_DB_VERSION);
 		
 		$date = pulse_press_get_gmt_time();
-		pulse_press_update_option( 'votes_updated', $date);
+		update_option( 'pulse_press_votes_updated', $date, false );
 		
-		pulse_press_update_custom_field_from_table();
+		if ( $installed_version < 6 ) {
+			pulse_press_update_custom_field_from_table();
+		}
 		
 	endif;
-	// this is just for testing shoule be take out later
 	
 }
 if( is_admin() )  // this runs when you active the theme 
 	pulse_press_install();
 
-if(isset($_GET['update_custom_field_table']))
+function pulse_press_maybe_update_custom_field_table() {
+	if ( ! isset( $_GET['update_custom_field_table'] ) ) {
+		return;
+	}
+	if ( ! is_admin() || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	check_admin_referer( 'pulse_press_update_custom_fields' );
 	pulse_press_update_custom_field_from_table();
+}
+add_action( 'admin_init', 'pulse_press_maybe_update_custom_field_table' );
 
 // delete table once you switch themes
 add_action("switch_theme","pulse_press_delete_tables_and_options");
@@ -58,14 +76,10 @@ function pulse_press_delete_tables_and_options()
 	delete_option( 'pulse_press_options'); // important to drop this
 
 	$pulse_press_db_table = PULSEPRESS_DB_TABLE;
-   	$wpdb->query("DROP TABLE IF EXISTS $pulse_press_db_table");
-	// delete the different option
-	
-	$all_posts = get_posts('posts_per_page=-1&post_type=post&post_status=any');
-	foreach( $all_posts as $postinfo) {
-		delete_post_meta($postinfo->ID, 'updates_votes');
-		delete_post_meta($postinfo->ID, 'total_votes');
-	}
+	$wpdb->query("DROP TABLE IF EXISTS $pulse_press_db_table");
+	// Bulk delete vote post meta in SQL instead of loading all posts into PHP
+	$wpdb->delete( $wpdb->postmeta, array( 'meta_key' => 'updates_votes' ), array( '%s' ) );
+	$wpdb->delete( $wpdb->postmeta, array( 'meta_key' => 'total_votes' ), array( '%s' ) );
 	
 
 }
@@ -85,9 +99,9 @@ function pulse_press_vote($post_id) {
 	// save the number of votes to better get popular votes 
 	add_post_meta($post_id, 'updates_votes', $votes, true) or update_post_meta($post_id, 'updates_votes', $votes);
 	add_post_meta($post_id, 'total_votes', $total, true) or update_post_meta($post_id, 'total_votes', $total);
-	// for knowing when to update this 
+	// for knowing when to update this (stored non-autoloaded to avoid cache churn)
 	$date = pulse_press_get_gmt_time();
-	pulse_press_update_option( 'votes_updated',$date);
+	update_option( 'pulse_press_votes_updated', $date, false );
 	
 	//add hook
 	do_action('pulse_press_vote_up', $post_id);
@@ -106,7 +120,7 @@ function pulse_press_vote_down($post_id) {
 	add_post_meta($post_id, 'total_votes', $total, true) or update_post_meta($post_id, 'total_votes', $total);
 	// for knowing when to update this 
 	$date = pulse_press_get_gmt_time();
-	pulse_press_update_option( 'votes_updated',$date);
+	update_option( 'pulse_press_votes_updated', $date, false );
 	
 	//add hook
 	do_action('pulse_press_vote_down', $post_id);
@@ -126,7 +140,7 @@ function pulse_press_delete_vote($post_id, $action = null) {
 	
 	// for knowing when to update this 
 	$date = pulse_press_get_gmt_time();
-	pulse_press_update_option( 'votes_updated',$date);
+	update_option( 'pulse_press_votes_updated', $date, false );
 	
 	//add hook
 	do_action('pulse_press_vote_delete', $post_id, $action);
@@ -460,12 +474,13 @@ function pulse_press_update_option( $name, $value )
 function pulse_press_get_option( $name )
 {
 	global $pulse_press_options;
-	if( is_array($pulse_press_options) )
-		return $pulse_press_options[$name];
-	else{
+	if ( ! is_array( $pulse_press_options ) ) {
 		$pulse_press_options = get_option( 'pulse_press_options' );
-		return $pulse_press_options[$name];
 	}
+	if ( is_array( $pulse_press_options ) && isset( $pulse_press_options[ $name ] ) ) {
+		return $pulse_press_options[ $name ];
+	}
+	return false;
 }
 
 

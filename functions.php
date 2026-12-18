@@ -4,15 +4,19 @@
  * @subpackage PulsePress
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+global $wpdb;
+
 define( 'PULSEPRESS_INC_PATH',  get_template_directory() . '/inc' );
 define( 'PULSEPRESS_INC_URL', get_template_directory_uri().'/inc' );
 define( 'PULSEPRESS_JS_PATH',  get_template_directory() . '/js' );
 define( 'PULSEPRESS_JS_URL', get_template_directory_uri().'/js' );
-define( 'PULSEPRESS_DB_VERSION',6);
+define( 'PULSEPRESS_DB_VERSION', 7 );
 define( 'PULSEPRESS_DB_TABLE', $wpdb->prefix . "pulse_press_user_post_meta");
 
-
-if ( !class_exists( 'Services_JSON' ) ) require_once( PULSEPRESS_INC_PATH . '/JSON.php' );
 
 $pulse_press_options = get_option( 'pulse_press_options' );
 
@@ -39,34 +43,44 @@ if ( function_exists( 'register_sidebar' ) ) {
 
 // Content Filters
 function pulse_press_get_at_name_map() {
-	global $wpdb;
-	static $name_map = array();
-	if ( $name_map ) // since $names is static, the stuff below will only get run once per page load.
- 		return $name_map;
- 		if( function_exists('get_users') ): // since WP 3.1 
-			$users = get_users();
-		else:
-			return array(); // empty array
-		endif;
-	// get display names (can take out if you only want to handle nicenames)
+	static $name_map = null;
+	if ( null !== $name_map ) {
+		return $name_map;
+	}
+	$name_map = array();
+	if ( ! function_exists( 'get_users' ) ) {
+		return $name_map;
+	}
+
+	$users = get_users(
+		array(
+			'number' => 500,
+			'fields' => array( 'ID', 'user_login', 'display_name', 'user_nicename' ),
+		)
+	);
+	if ( empty( $users ) ) {
+		return $name_map;
+	}
+
+	$home_base = untrailingslashit( home_url() );
 	foreach ( $users as $user ) {
- 		$name_map["@$user->user_login"]['id'] = $user->ID;
-		$users_to_array[] = $user->ID;
+		$login = $user->user_login;
+		$url   = esc_url( $home_base . '/mentions/' . rawurlencode( $login ) . '/' );
+		foreach ( array( $user->user_login, $user->display_name, $user->user_nicename ) as $variant ) {
+			if ( '' === (string) $variant ) {
+				continue;
+			}
+			$key = '@' . $variant;
+			if ( ! isset( $name_map[ $key ] ) ) {
+				$name_map[ $key ] = array(
+					'id'          => (int) $user->ID,
+					'login'       => $login,
+					'replacement' => '<a href="' . $url . '">' . esc_html( $key ) . '</a>',
+				);
+			}
+		}
 	}
-	// get nicenames (can take out if you only want to handle display names)
-	$user_ids = join( ',', array_map( 'intval', $users_to_array ) );
 
-	foreach ( $wpdb->get_results( "SELECT ID, display_name, user_nicename from $wpdb->users WHERE ID IN($user_ids)" ) as $user ) {
- 		$name_map["@$user->display_name"]['id'] = $user->ID;
-		$name_map["@$user->user_nicename"]['id'] = $user->ID;
-	}
-
-	foreach ( $name_map as $name => $values) {
-		$username = get_userdata( $values['id'] )->user_login;
- 		$name_map[$name]['replacement'] = '<a href="'.get_bloginfo('url') . esc_url( '/mentions/' . $username ) . '/">' . esc_html( $name ) . '</a>';
-	}
-
-	// remove any empty name just in case
 	unset( $name_map['@'] );
 	return $name_map;
 }
@@ -118,33 +132,85 @@ function pulse_press_page_menu_args( $args ) {
 }
 add_filter( 'wp_page_menu_args', 'pulse_press_page_menu_args' );
 function pulse_press_at_names( $content ) {
-	global $post, $comment;
-	$name_map = pulse_press_get_at_name_map(); // get users user_login and display_name map
-	$content_original = $content; // save content before @names are found
-	$users_to_add = array();
+	if ( false === strpos( $content, '@' ) ) {
+		return $content;
+	}
 
-	foreach ( $name_map as $name => $values ) { //loop and...
-		$content = str_ireplace( $name, $values['replacement'], $content ); // Change case to that in $name_map
-		$content = strtr( $content, $name, $name ); // Replaces keys with values longest to shortest, without re-replacing pieces it's already done
-		if ( $content != $content_original ) // if the content has changed, an @name has been found.
- 			$users_to_add[] = get_userdata( $name_map[$name]['id'] )->user_login; // add that user to an array
-		$content_original = $content;
+	$name_map = pulse_press_get_at_name_map();
+	if ( empty( $name_map ) ) {
+		return $content;
 	}
-	if ( !empty( $users_to_add ) )
-		$cache_data = implode($users_to_add); // if we've got an array, make it a comma delimited string
-	if ( isset($cache_data) && $cache_data != wp_cache_get( 'mentions', $post->ID) ) {
-		wp_set_object_terms( $post->ID, $users_to_add, 'mentions', true ); // tag the post.
-		wp_cache_set( 'mentions', $cache_data, $post->ID);
+
+	// Single-pass longest-first replacement prevents nesting <a> tags when one name prefixes another (e.g. @john vs @John Smith)
+	$lookup = array();
+	$keys   = array_keys( $name_map );
+	usort(
+		$keys,
+		function ( $a, $b ) {
+			return strlen( $b ) - strlen( $a );
+		}
+	);
+	$quoted = array();
+	foreach ( $keys as $key ) {
+		$lookup[ strtolower( $key ) ] = $name_map[ $key ]['replacement'];
+		$quoted[]                     = preg_quote( $key, '/' );
 	}
-	return $content;
+	$pattern = '/' . implode( '|', $quoted ) . '/i';
+
+	return preg_replace_callback(
+		$pattern,
+		function ( $matches ) use ( $lookup ) {
+			$lower = strtolower( $matches[0] );
+			return isset( $lookup[ $lower ] ) ? $lookup[ $lower ] : $matches[0];
+		},
+		$content
+	);
 }
+
+function pulse_press_save_post_mentions( $post_id, $post ) {
+	if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
+		return;
+	}
+	if ( ! is_object( $post ) || 'post' !== $post->post_type || false === strpos( $post->post_content, '@' ) ) {
+		return;
+	}
+	$name_map = pulse_press_get_at_name_map();
+	$users_to_add = array();
+	foreach ( $name_map as $name => $values ) {
+		if ( false !== stripos( $post->post_content, $name ) ) {
+			$users_to_add[] = $values['login'];
+		}
+	}
+	if ( ! empty( $users_to_add ) ) {
+		wp_set_object_terms( $post_id, array_unique( $users_to_add ), 'mentions', true );
+	}
+}
+add_action( 'save_post', 'pulse_press_save_post_mentions', 10, 2 );
+
+function pulse_press_save_comment_mentions( $comment_id, $comment_approved ) {
+	$comment = get_comment( $comment_id );
+	if ( ! $comment || false === strpos( $comment->comment_content, '@' ) ) {
+		return;
+	}
+	$name_map = pulse_press_get_at_name_map();
+	$users_to_add = array();
+	foreach ( $name_map as $name => $values ) {
+		if ( false !== stripos( $comment->comment_content, $name ) ) {
+			$users_to_add[] = $values['login'];
+		}
+	}
+	if ( ! empty( $users_to_add ) ) {
+		wp_set_object_terms( (int) $comment->comment_post_ID, array_unique( $users_to_add ), 'mentions', true );
+	}
+}
+add_action( 'comment_post', 'pulse_press_save_comment_mentions', 10, 2 );
 
 if ( !is_admin() ) add_filter( 'the_content', 'pulse_press_at_names' ); // hook into content
 if ( !is_admin() ) add_filter( 'comment_text', 'pulse_press_at_names' ); // hook into comment text
 
 function pulse_press_at_name_highlight( $c ) {
 
-	if ( get_query_var( 'taxonomy' ) && 'mentions' != get_query_var( 'taxonomy' ) )
+	if ( 'mentions' !== get_query_var( 'taxonomy' ) || false === strpos( $c, '@' ) )
 		return $c;
 
 	$mention_name = '';
@@ -155,13 +221,16 @@ function pulse_press_at_name_highlight( $c ) {
 		$mention_name = get_query_var( 'term' );
 
 	if ( isset( $name_map["@$mention_name"] ) ) {
-		$names[] = get_userdata( $name_map["@$mention_name"]['id'] )->display_name;
-		$names[] = get_userdata( $name_map["@$mention_name"]['id'] )->user_login;
+		$user_obj = get_userdata( $name_map["@$mention_name"]['id'] );
+		if ( $user_obj ) {
+			$names[] = $user_obj->display_name;
+			$names[] = $user_obj->user_login;
+		}
 	}
 
 	foreach ( $names as $key => $name ) {
-		$at_name = "@$name";
-		$c = str_replace( $at_name, "<span class='mention-highlight'>$at_name</span>", $c );
+		$at_name = '@' . esc_html( $name );
+		$c = str_replace( $at_name, "<span class='mention-highlight'>{$at_name}</span>", $c );
 	}
 
 	return $c;
@@ -172,6 +241,7 @@ add_filter( 'comment_text', 'pulse_press_at_name_highlight' );
 
 // Widgets
 function pulse_press_flush_tag_cache() {
+	wp_cache_delete( 'pulse_press_recent_tags', 'widget' );
 	wp_cache_delete( 'pulse_press_theme_tag_list' );
 }
 add_action( 'save_post', 'pulse_press_flush_tag_cache' );
@@ -465,9 +535,20 @@ add_filter( 'posts_distinct', 'pulse_press_search_comments_distinct' );
 
 function pulse_press_search_comments_where( $where ) {
 	global $wp_query, $wpdb;
-	if (!empty($wp_query->query_vars['s'])) {
-			$or = " OR ( comment_post_ID = ".$wpdb->posts . ".ID  AND comment_approved =  '1' AND comment_content LIKE '%" . like_escape( $wpdb->escape($wp_query->query_vars['s'] ) ) . "%' ) ";
-				$where = preg_replace( "/\bor\b/i", $or." OR", $where, 1 );
+	if ( ! empty( $wp_query->query_vars['s'] ) && is_string( $wp_query->query_vars['s'] ) ) {
+		$like = '%' . $wpdb->esc_like( $wp_query->query_vars['s'] ) . '%';
+		$or   = $wpdb->prepare(
+			" OR ( comment_post_ID = {$wpdb->posts}.ID AND comment_approved = '1' AND comment_content LIKE %s ) ",
+			$like
+		);
+		$where = preg_replace_callback(
+			'/\bor\b/i',
+			function () use ( $or ) {
+				return $or . ' OR';
+			},
+			$where,
+			1
+		);
 	}
 	return $where;
 }
@@ -821,11 +902,12 @@ function pulse_press_main_loop_test($query) {
 
 // add the ability to display sticky post on the archive pages. 
 function pulse_press_include_sticky_category( $query ) {
-	
-   	 if( is_category() ){  		
-   	 	 $sticky_posts = get_option('sticky_posts');	
-   		 $query->set('post__not_in', $sticky_posts );	
-   	 }
+	if ( ! is_admin() && $query->is_main_query() && $query->is_category() ) {
+		$sticky_posts = get_option( 'sticky_posts' );
+		if ( ! empty( $sticky_posts ) ) {
+			$query->set( 'post__not_in', array_map( 'absint', (array) $sticky_posts ) );
+		}
+	}
 }
 add_action( 'pre_get_posts', 'pulse_press_include_sticky_category' );
 

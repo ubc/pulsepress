@@ -16,20 +16,31 @@ function pulse_press_no_sidebar($classes) {
 add_filter( 'body_class', 'pulse_press_no_sidebar' );
 
 function pulse_press_user_can_post() {
-	global $user_ID;
-	if(pulse_press_get_option( 'remove_frontend_post'))
+	if ( pulse_press_get_option( 'remove_frontend_post' ) ) {
 		return false;
-		
-	if ( current_user_can( 'publish_posts' ) || ( pulse_press_get_option( 'allow_users_publish' ) && current_user_can('read') )  )
+	}
+	if ( ! is_user_logged_in() ) {
+		return false;
+	}
+	if ( is_multisite() && ! is_user_member_of_blog() && ! is_super_admin() ) {
+		return false;
+	}
+	if ( current_user_can( 'publish_posts' ) || ( pulse_press_get_option( 'allow_users_publish' ) && current_user_can( 'read' ) ) ) {
 		return true;
+	}
 
 	return false;
 }
 function pulse_press_user_can_vote() {
-	global $user_ID;
-		
-	if ( current_user_can( 'publish_posts' ) || ( pulse_press_get_option( 'allow_users_publish' ) && current_user_can('read') )  )
+	if ( ! is_user_logged_in() ) {
+		return false;
+	}
+	if ( is_multisite() && ! is_user_member_of_blog() && ! is_super_admin() ) {
+		return false;
+	}
+	if ( current_user_can( 'publish_posts' ) || ( pulse_press_get_option( 'allow_users_publish' ) && current_user_can( 'read' ) ) ) {
 		return true;
+	}
 
 	return false;
 }

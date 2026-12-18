@@ -48,10 +48,7 @@ $post_type = pulse_press_get_posting_type();
 						
 					<input id="submit" type="submit" tabindex="3" value="<?php esc_attr_e( 'Post it', 'pulse_press' ); ?>" />
 					<?php 
-					if(pulse_press_get_option( 'show_twitter' ) ): 
-						if(pulse_press_get_option( 'bitly_user') && pulse_press_get_option( 'bitly_api')): ?>
-						<a href="#" id="shorten-url">shorten url</a>
-						<?php endif; ?>
+					if(pulse_press_get_option( 'show_twitter' ) ): ?>
 						<span id="post-count">140</span>
 					<?php endif; ?>
 				</div>

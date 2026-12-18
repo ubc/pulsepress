@@ -65,6 +65,8 @@ class PulsePress_Recent_Tags extends WP_Widget {
 	}
 	
 	function recent_tags( $num_to_show ) {
+		global $wpdb;
+		$num_to_show = max( 1, min( absint( $num_to_show ), 100 ) );
 		$cache = wp_cache_get( 'pulse_press_recent_tags', 'widget' );
 		if ( !is_array( $cache ) ) {
 			$cache = array();
@@ -72,28 +74,29 @@ class PulsePress_Recent_Tags extends WP_Widget {
 		if ( isset( $cache[$num_to_show] ) && is_array( $cache[$num_to_show] ) ) {
 			return $cache[$num_to_show];
 		}
-		
-		$all_tags = (array) get_tags( array( 'get' => 'all' ) );
 
-		$post_ids_and_tags = array();
-		foreach( $all_tags as $tag ) {
-			if ( $tag->count < 1 )
-				continue;
-			$recent_post_id = max( get_objects_in_term( $tag->term_id, 'post_tag' ) );
-			$post_ids_and_tags[] = array( 'post_id' => $recent_post_id, 'tag' => $tag );
-		}
+		// Single bounded query instead of N+1 get_objects_in_term() per tag
+		$rows = (array) $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT t.term_id, t.name, t.slug, tt.count, MAX(tr.object_id) AS recent_post_id
+				 FROM {$wpdb->terms} AS t
+				 INNER JOIN {$wpdb->term_taxonomy} AS tt ON t.term_id = tt.term_id
+				 INNER JOIN {$wpdb->term_relationships} AS tr ON tt.term_taxonomy_id = tr.term_taxonomy_id
+				 INNER JOIN {$wpdb->posts} AS p ON p.ID = tr.object_id
+				 WHERE tt.taxonomy = 'post_tag' AND tt.count > 0 AND p.post_status = 'publish'
+				 GROUP BY t.term_id, t.name, t.slug, tt.count
+				 ORDER BY recent_post_id DESC
+				 LIMIT %d",
+				$num_to_show
+			)
+		);
 
-		// usort( $post_ids_and_tags, create_function( '$a, $b', 'return $b["post_id"] - $a["post_id"];' ) );
-		usort( $post_ids_and_tags, function ( $a, $b ) { return $b['post_id'] - $a['post_id']; } );
-
-		$post_ids_and_tags = array_slice( $post_ids_and_tags, 0, $num_to_show );
-		
 		$recent_tags = array();
-		foreach( $post_ids_and_tags as $v ) {
+		foreach ( $rows as $tag ) {
 			$recent_tags[] = array(
-				'tag' => $v['tag'],
-				'link' => get_tag_link( $v['tag']->term_id ),
-				'feed_link' => get_tag_feed_link( $v['tag']->term_id ),
+				'tag'       => $tag,
+				'link'      => get_tag_link( (int) $tag->term_id ),
+				'feed_link' => get_tag_feed_link( (int) $tag->term_id ),
 			);
 		}
 		$cache[$num_to_show] = $recent_tags;

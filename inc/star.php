@@ -1,5 +1,7 @@
 <?php
-
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 function pulse_press_star_a_post()
 {	
@@ -18,25 +20,35 @@ function pulse_press_star_a_post()
 
 function pulse_press_star_init($redirect=true)
 {
-	if( isset($_GET['nononc']) && wp_verify_nonce($_GET['nononc'], 'star') && ($_GET['action'] == "star")):
-		$post_id = (int)$_GET['pid'];
-		
-		if(!pulse_press_is_star($post_id)):
-			pulse_press_add_star($post_id);
-		else:
-			pulse_press_delete_star($post_id);
-		endif;
-		
-		if($redirect==""):
-			wp_redirect(pulse_press_curPageURL());
-			die();
-		else:
-			return "vote";
-		endif;
-		
+	if ( ! isset( $_GET['nononc'], $_GET['action'], $_GET['pid'] ) ) {
+		return false;
+	}
+	$action = sanitize_key( wp_unslash( $_GET['action'] ) );
+	$nonce  = sanitize_text_field( wp_unslash( $_GET['nononc'] ) );
+	if ( 'star' !== $action || ! wp_verify_nonce( $nonce, 'star' ) ) {
+		return false;
+	}
+	if ( ! is_user_logged_in() || ! pulse_press_get_option( 'show_fav' ) || ! pulse_press_user_can_post() ) {
+		return false;
+	}
+
+	$post_id = absint( $_GET['pid'] );
+	if ( ! $post_id || 'publish' !== get_post_status( $post_id ) ) {
+		return false;
+	}
+
+	if ( ! pulse_press_is_star( $post_id ) ) :
+		pulse_press_add_star( $post_id );
+	else :
+		pulse_press_delete_star( $post_id );
 	endif;
-	
-	
+
+	if ( $redirect == "" ) :
+		wp_safe_redirect( pulse_press_curPageURL() );
+		die();
+	else :
+		return "vote";
+	endif;
 }
 if(!isset($_GET['do_ajax']))
 	add_action('init','pulse_press_star_init');
@@ -60,8 +72,14 @@ endif;
 function pulse_press_star_where_paged( $where ) {
 	global $wpdb, $pulse_press_main_loop;
 
-  	if($pulse_press_main_loop)
-  		$where = " ".$wpdb->posts.".ID IN (".implode (",",pulse_press_get_user_starred_post_meta()).")  AND ". $where;
-	
+	if ( $pulse_press_main_loop ) {
+		$starred_ids = array_filter( array_map( 'absint', (array) pulse_press_get_user_starred_post_meta() ) );
+		if ( empty( $starred_ids ) ) {
+			$where = ' 1 = 0 AND ' . $where;
+		} else {
+			$where = ' ' . $wpdb->posts . '.ID IN (' . implode( ',', $starred_ids ) . ') AND ' . $where;
+		}
+	}
+
 	return $where;
 }

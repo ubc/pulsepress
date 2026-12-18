@@ -1,22 +1,17 @@
 <?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( !function_exists( 'pulse_press_returner' ) ) {
 	function pulse_press_returner( $value ) {
-        // return create_function( '', 'return '.var_export( $value, true ).';' );
         return function() use ($value) { return var_export( $value, true ); };
 	}
 }
 
 if ( !function_exists( 'pulse_press_lambda' ) ) {
-function pulse_press_lambda( $args, $expression, $locals = array() ) {
-        // $export_call = $locals? extract( var_export( $locals, true ), EXTR_PREFIX_SAME, "ext") : '';
-        // return create_function( $args, $export_call.' return '.$expression.';' );
-        return function( $args ) use ( $locals, $expression ) {
-			if ( $locals ) {
-				$export_call = extract( $locals, EXTR_PREFIX_SAME, "ext" );
-			} else {
-				$export_call = '';
-			}
-
+	function pulse_press_lambda( $args, $expression, $locals = array() ) {
+		return function( $args ) use ( $expression ) {
 			return $expression;
 		};
 	}

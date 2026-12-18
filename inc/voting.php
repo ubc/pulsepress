@@ -1,5 +1,7 @@
 <?php
-
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 function pulse_press_vote_on_post()
 {	
@@ -85,58 +87,65 @@ function pulse_press_vote_on_post()
 
 function pulse_press_voting_init($redirect=true)
 {
-	if( isset($_GET['nononc']) &&  wp_verify_nonce( $_GET['nononc'], 'vote') && in_array( $_GET['action'], array("vote","votedown") ) ):
-		$post_id = (int)$_GET['pid'];
+	if ( ! isset( $_GET['nononc'], $_GET['action'], $_GET['pid'] ) ) {
+		return false;
+	}
+	$action = sanitize_key( wp_unslash( $_GET['action'] ) );
+	$nonce  = sanitize_text_field( wp_unslash( $_GET['nononc'] ) );
+	if ( ! in_array( $action, array( 'vote', 'votedown' ), true ) || ! wp_verify_nonce( $nonce, 'vote' ) ) {
+		return false;
+	}
+	if ( ! is_user_logged_in() || ! pulse_press_get_option( 'show_voting' ) || ! pulse_press_user_can_vote() ) {
+		return false;
+	}
+
+	$post_id = absint( $_GET['pid'] );
+	if ( ! $post_id || 'publish' !== get_post_status( $post_id ) ) {
+		return false;
+	}
+
+	switch( pulse_press_get_option( 'voting_type' ) ) {
+		default:
+		case "one":
+			if( pulse_press_is_vote($post_id) == null ):
+				pulse_press_vote($post_id);
+			else:
+				pulse_press_delete_vote($post_id, 'vote');
+			endif;
+		break;
 		
-		switch( pulse_press_get_option( 'voting_type' ) ) {
-			default:
-			case "one":
-				if( pulse_press_is_vote($post_id) == null ):
-					pulse_press_vote($post_id);
-				else:
-					pulse_press_delete_vote($post_id, 'vote');
+		case "two":
+			if( pulse_press_is_vote( $post_id ) == null ) : // still need to vote
+				if( $action == "votedown" ):
+					pulse_press_vote_down($post_id);
 				endif;
-			break;
-			
-			case "two":
-				if( pulse_press_is_vote( $post_id ) == null ) : // still need to vote
-					if( $_GET['action'] == "votedown"  ):
-						pulse_press_vote_down($post_id);
-					endif;
-					
-					if( $_GET['action'] == "vote" ):
-						pulse_press_vote($post_id);
-					endif;
+				
+				if( $action == "vote" ):
+					pulse_press_vote($post_id);
+				endif;
+
+			elseif( pulse_press_is_vote( $post_id ) > 0 ): // the user previously voted up
+				pulse_press_delete_vote($post_id, 'vote'); 
+				
+				if( $action == "votedown" ):
+					pulse_press_vote_down($post_id);
+				endif;
+			else:
+				pulse_press_delete_vote($post_id, 'votedown'); 
+				
+				if( $action == "vote" ):
+					pulse_press_vote($post_id);
+				endif;
+			endif; 
+		break;
+	}
 	
-				elseif(  pulse_press_is_vote( $post_id ) > 0 ): // the user previously voted up
-					pulse_press_delete_vote($post_id, 'vote'); 
-					
-					if( $_GET['action'] == "votedown"  ):
-						
-						pulse_press_vote_down($post_id); // 
-					endif;
-				else:
-					pulse_press_delete_vote($post_id, 'votedown'); 
-					
-					if( $_GET['action'] == "vote"  ):
-						pulse_press_vote($post_id); // 
-					endif;
-				endif; 
-			break;
-		}
-		
-		
-		if($redirect==""):
-			wp_redirect( pulse_press_curPageURL() );
-			die();
-		else:
-			return "vote";
-		endif;
-		
-		
+	if($redirect==""):
+		wp_safe_redirect( pulse_press_curPageURL() );
+		die();
+	else:
+		return "vote";
 	endif;
-	
-	
 }
 if(!isset($_GET['do_ajax']))
 	add_action('init','pulse_press_voting_init');
@@ -254,17 +263,21 @@ add_action('posts_selection','pulse_press_orderby',100);
 */
 
 function pulse_press_update_custom_field_from_table(){
-	$all_posts = get_posts('posts_per_page=-1&post_type=post&post_status=any');
-		foreach( $all_posts as $postinfo) {
-			$sum = pulse_press_sum_votes( $postinfo->ID );
-			$total = pulse_press_total_votes( $postinfo->ID );
-			
-			if(!$total):
-				$sum = 0;
-				$total = 0;
-			endif;
-			
-			update_post_meta($postinfo->ID, 'updates_votes', $sum);
-			update_post_meta($postinfo->ID, 'total_votes', $total );
+	global $wpdb;
+	$aggregates = $wpdb->get_results(
+		$wpdb->prepare(
+			'SELECT post_id, SUM(counter) AS vote_sum, COUNT(*) AS vote_total FROM ' . PULSEPRESS_DB_TABLE . ' WHERE type = %s GROUP BY post_id',
+			'vote'
+		)
+	);
+	if ( ! is_array( $aggregates ) ) {
+		return;
+	}
+	foreach ( $aggregates as $row ) {
+		$post_id = absint( $row->post_id );
+		if ( $post_id ) {
+			update_post_meta( $post_id, 'updates_votes', (int) $row->vote_sum );
+			update_post_meta( $post_id, 'total_votes', (int) $row->vote_total );
 		}
+	}
 }

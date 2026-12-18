@@ -1,22 +1,44 @@
 <?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 if ( !defined( 'DOING_AJAX' ) )
 	define( 'DOING_AJAX', true);
 @header( 'Content-Type: text/html; charset=' . get_option( 'blog_charset' ));
 
 class PulsePressAjax {
+	private static $allowed_actions = array(
+		'get_post',
+		'tag_search',
+		'logged_in_out',
+		'get_comment',
+		'save_post',
+		'save_comment',
+		'new_post',
+		'get_latest_posts',
+		'new_comment',
+		'get_latest_comments',
+		'get_latest_votes',
+		'vote',
+		'votedown',
+		'star',
+	);
+
 	public static function dispatch() {
-		$action = isset( $_REQUEST['action'] )? $_REQUEST['action'] : '';
-		if(FORCE_SSL_ADMIN)
-			add_action( 'wp_ajax_'.$action, $action );
-		
-		do_action( "pulse_press_ajax", $action );
-		
-		if ( is_callable( array( 'PulsePressAjax', $action ) ) )
-			call_user_func( array( 'PulsePressAjax', $action ) );
-		else
+		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
+
+		if ( ! in_array( $action, self::$allowed_actions, true ) ) {
 			die( '-1' );
+		}
+
+		do_action( 'pulse_press_ajax', $action );
+
+		if ( is_callable( array( 'PulsePressAjax', $action ) ) ) {
+			call_user_func( array( 'PulsePressAjax', $action ) );
+		} else {
+			die( '-1' );
+		}
 		exit;
-		
 	}
 	
 	function get_post() {
@@ -49,16 +71,23 @@ class PulsePressAjax {
 	
 	function tag_search() {
 		global $wpdb;
-		$term = $_GET['q'];
+		$term = isset( $_GET['q'] ) ? sanitize_text_field( wp_unslash( $_GET['q'] ) ) : '';
 		if ( false !== strpos( $term, ',' ) ) {
 			$term = explode( ',', $term );
-			$term = $term[count( $term ) - 1];
+			$term = $term[ count( $term ) - 1 ];
 		}
 		$term = trim( $term );
-		if ( strlen( $term ) < 2 )
+		if ( strlen( $term ) < 2 ) {
 			die(); // require 2 chars for matching
-		$results = $wpdb->get_col( "SELECT t.name FROM $wpdb->term_taxonomy AS tt INNER JOIN $wpdb->terms AS t ON tt.term_id = t.term_id WHERE tt.taxonomy = 'post_tag' AND t.name LIKE ( '%". like_escape( $wpdb->escape( $term ) ) . "%' )" );
-		// echo join( $results, "\n" );
+		}
+		$like    = '%' . $wpdb->esc_like( $term ) . '%';
+		$results = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT t.name FROM {$wpdb->term_taxonomy} AS tt INNER JOIN {$wpdb->terms} AS t ON tt.term_id = t.term_id WHERE tt.taxonomy = 'post_tag' AND t.name LIKE %s LIMIT 50",
+				$like
+			)
+		);
+		@header( 'Content-Type: text/plain; charset=' . get_option( 'blog_charset' ) );
 		echo implode( "\n", $results );
 	}
 
@@ -69,12 +98,19 @@ class PulsePressAjax {
 	
 	function get_comment() {
 		check_ajax_referer( 'ajaxnonce', '_inline_edit' );
-		if ( !is_user_logged_in() ) {
-			die( '<p>'.__( 'Error: not logged in.', 'pulse_press' ).'</p>' );
+		if ( ! is_user_logged_in() ) {
+			die( '<p>' . esc_html__( 'Error: not logged in.', 'pulse_press' ) . '</p>' );
 		}
-		$comment_id = $_GET['comment_ID'];
-		$comment_id = substr( $comment_id, strpos( $comment_id, '-' ) + 1);
-		$comment = get_comment($comment_id);
+		$raw_id     = isset( $_GET['comment_ID'] ) ? sanitize_text_field( wp_unslash( $_GET['comment_ID'] ) ) : '';
+		$comment_id = absint( substr( $raw_id, strpos( $raw_id, '-' ) + 1 ) );
+		if ( ! $comment_id || ! current_user_can( 'edit_comment', $comment_id ) ) {
+			die( '<p>' . esc_html__( 'Error: not allowed to edit this comment.', 'pulse_press' ) . '</p>' );
+		}
+		$comment = get_comment( $comment_id );
+		if ( ! $comment ) {
+			die( '-1' );
+		}
+		@header( 'Content-Type: text/plain; charset=' . get_option( 'blog_charset' ) );
 		echo $comment->comment_content;
 	}
 
@@ -140,49 +176,45 @@ class PulsePressAjax {
 
 	function save_comment() {
 		check_ajax_referer( 'ajaxnonce', '_inline_edit' );
-		if ( !is_user_logged_in() ) {
-			die( '<p>'.__( 'Error: not logged in.', 'pulse_press' ).'</p>' );
+		if ( ! is_user_logged_in() ) {
+			die( '<p>' . esc_html__( 'Error: not logged in.', 'pulse_press' ) . '</p>' );
 		}
 
-		$comment_id	= $_POST['comment_ID'];
-		$comment_id = substr( $comment_id, strpos( $comment_id, '-' ) + 1);
-		$comment = get_comment( $comment_id );
+		$raw_id     = isset( $_POST['comment_ID'] ) ? sanitize_text_field( wp_unslash( $_POST['comment_ID'] ) ) : '';
+		$comment_id = absint( substr( $raw_id, strpos( $raw_id, '-' ) + 1 ) );
+		$comment    = $comment_id ? get_comment( $comment_id ) : null;
 
-		if ( !current_user_can( 'edit_post', $comment->comment_post_ID ) ) {
-			die( '<p>'.__( 'Error: not allowed to edit this comment.', 'pulse_press' ).'</p>' );
+		if ( ! $comment || ! current_user_can( 'edit_comment', $comment_id ) ) {
+			die( '<p>' . esc_html__( 'Error: not allowed to edit this comment.', 'pulse_press' ) . '</p>' );
 		}
 
-		$comment_content = $_POST['comment_content'];
+		$comment_content = isset( $_POST['comment_content'] ) ? wp_unslash( $_POST['comment_content'] ) : '';
 
-		$comment = wp_update_comment( array(
-			'comment_content'	=> $comment_content,
-			'comment_ID' => $comment_id
-		));
+		wp_update_comment( array(
+			'comment_content' => $comment_content,
+			'comment_ID'      => $comment_id,
+		) );
 
 		$comment = get_comment( $comment_id );
 		echo apply_filters( 'comment_text', $comment->comment_content );
 	}
 	
 	function new_post() {
-		global $user_ID; 
-		
 		if ( 'POST' != $_SERVER['REQUEST_METHOD'] || empty( $_POST['action'] ) || $_POST['action'] != 'new_post' ) {
-		    die( '-1' );
+			die( '-1' );
 		}
-		if ( !is_user_logged_in() ) {
-			die( '<p>'.__( 'Error: not logged in.', 'pulse_press' ).'</p>' );
+		if ( ! is_user_logged_in() ) {
+			die( '<p>' . esc_html__( 'Error: not logged in.', 'pulse_press' ) . '</p>' );
 		}
-		if ( ! ( current_user_can( 'publish_posts' ) || 
-		        (pulse_press_get_option( 'allow_users_publish' ) && $user_ID )) ) {
-		        	
-			die( '<p>'.__( 'Error: not allowed to post.', 'pulse_press' ).'</p>' );
+		if ( ! pulse_press_user_can_post() ) {
+			die( '<p>' . esc_html__( 'Error: not allowed to post.', 'pulse_press' ) . '</p>' );
 		}
 		check_ajax_referer( 'ajaxnonce', '_ajax_post' );
-		$user = wp_get_current_user();
-		$user_id		= $user->ID;
-		$post_content	= $_POST['posttext'];
-		$tags			= trim( $_POST['tags'] );
-		$title = $_POST['post_title'];
+		$user         = wp_get_current_user();
+		$user_id      = $user->ID;
+		$post_content = isset( $_POST['posttext'] ) ? wp_unslash( $_POST['posttext'] ) : '';
+		$tags         = isset( $_POST['tags'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['tags'] ) ) ) : '';
+		$title        = isset( $_POST['post_title'] ) ? sanitize_text_field( wp_unslash( $_POST['post_title'] ) ) : '';
 
 		// Strip placeholder text for tags
 		if ( __( 'Tag it', 'pulse_press' ) == $tags )
@@ -198,7 +230,8 @@ class PulsePressAjax {
 		require_once ( ABSPATH . WPINC . '/category.php' );
 		
 		$accepted_post_cats = apply_filters( 'pulse_press_accepted_post_cats', array( 'post', 'quote', 'status', 'link' ) );
-		$post_cat = ( in_array( $_POST['post_cat'], $accepted_post_cats ) ) ? $_POST['post_cat'] : 'post';
+		$submitted_cat      = isset( $_POST['post_cat'] ) ? sanitize_key( wp_unslash( $_POST['post_cat'] ) ) : 'post';
+		$post_cat           = in_array( $submitted_cat, $accepted_post_cats, true ) ? $submitted_cat : 'post';
 		
 		if ( !category_exists( $post_cat ) )
 			wp_insert_category( array( 'cat_name' => $post_cat ) );
@@ -206,44 +239,48 @@ class PulsePressAjax {
 		$post_cat = get_category_by_slug( $post_cat );
 		
 		/* Add the quote citation to the content if it exists */
-		if ( !empty( $_POST['post_citation'] ) && 'quote' == $post_cat->slug ) {
-			$post_content = '<p>' . $post_content . '</p><cite>' . $_POST['post_citation'] . '</cite>';
+		if ( ! empty( $_POST['post_citation'] ) && 'quote' == $post_cat->slug ) {
+			$post_content = '<p>' . $post_content . '</p><cite>' . wp_kses_post( wp_unslash( $_POST['post_citation'] ) ) . '</cite>';
 		}
 		
 		$post_id = wp_insert_post( array(
 			'post_author'	=> $user_id,
 			'post_title'	=> $post_title,
 			'post_content'	=> $post_content,
-			'post_type'		=> $post_type,
+			'post_type'		=> 'post',
 			'post_category' => array( $post_cat->cat_ID ),
 			'tags_input'	=> $tags,
 			'post_status'	=> 'publish'
 		) );
 		
-		if( pulse_press_get_option( 'show_anonymous' ) && $_POST['anonymous'] == 1): // anonymous posting 
+		if( pulse_press_get_option( 'show_anonymous' ) && isset( $_POST['anonymous'] ) && 1 === (int) $_POST['anonymous'] ): // anonymous posting 
 			add_post_meta($post_id, 'anonymous', 1, true);
 		endif;
 		
 		
-		echo $post_id ? $post_id : '0';
+		echo $post_id ? (int) $post_id : '0';
 	}
 
 	function get_latest_posts() {
 		global $post_request_ajax;
 		
-		$load_time = $_GET['load_time'];
-		$frontpage = $_GET['frontpage'];
-		$num_posts = 10; // max amount of posts to load
+		$load_time           = isset( $_GET['load_time'] ) ? sanitize_text_field( wp_unslash( $_GET['load_time'] ) ) : '';
+		$num_posts           = 10; // max amount of posts to load
 		$number_of_new_posts = 0;
-		$visible_posts = isset( $_GET['vp'] ) ? (array)$_GET['vp'] : array();
+		$visible_posts       = isset( $_GET['vp'] ) ? array_map( 'absint', (array) $_GET['vp'] ) : array();
 		
-		query_posts( 'showposts=' . $num_posts . '&post_status=publish' );
+		$latest_query = new WP_Query(
+			array(
+				'posts_per_page' => $num_posts,
+				'post_status'    => 'publish',
+				'post_password'  => '',
+				'no_found_rows'  => true,
+			)
+		);
 		ob_start();
-		while ( have_posts() ) : the_post();
-		    $current_user_id = get_the_author_meta( 'ID' );
-
+		while ( $latest_query->have_posts() ) : $latest_query->the_post();
 			// Avoid showing the same post if it's already on the page
-			if ( in_array( get_the_ID(), $visible_posts ) )
+			if ( in_array( get_the_ID(), $visible_posts, true ) )
 				continue;
 
 			// Only show posts with post dates newer than current timestamp
@@ -252,13 +289,14 @@ class PulsePressAjax {
 
 			$number_of_new_posts++;
 			$post_request_ajax = true;
-			require_once( dirname( dirname( __FILE__ ) ) . '/entry.php' );
+			require( dirname( dirname( __FILE__ ) ) . '/entry.php' );
 	    endwhile;
+		wp_reset_postdata();
 	   	$posts_html = ob_get_clean();
 
 	    if ( $number_of_new_posts != 0 ) {
 			nocache_headers();
-	    	echo json_encode( array(
+	    	echo wp_json_encode( array(
 				'numberofnewposts' => $number_of_new_posts,
 				'html' => $posts_html,
 				'lastposttime' => gmdate( 'Y-m-d H:i:s' )
@@ -274,8 +312,13 @@ class PulsePressAjax {
 						
 		check_ajax_referer( 'ajaxnonce', '_ajax_post' );
 
-		$comment_content = isset( $_POST['comment'] ) ? trim( $_POST['comment'] ) : null;
-		$comment_post_ID = isset( $_POST['comment_post_ID'] ) ? trim( $_POST['comment_post_ID'] ) : null;
+		$comment_content = isset( $_POST['comment'] ) ? trim( wp_unslash( $_POST['comment'] ) ) : '';
+		$comment_post_ID = isset( $_POST['comment_post_ID'] ) ? absint( $_POST['comment_post_ID'] ) : 0;
+
+		$target_post = $comment_post_ID ? get_post( $comment_post_ID ) : null;
+		if ( ! $target_post || 'publish' !== $target_post->post_status || post_password_required( $target_post ) || ! comments_open( $comment_post_ID ) ) {
+			die( '<p>' . esc_html__( 'Error: comments are closed or this post is unavailable.', 'pulse_press' ) . '</p>' );
+		}
 		
 		$user = wp_get_current_user();
 		
@@ -339,13 +382,14 @@ class PulsePressAjax {
 		// the instances without avatars will have to remove the avatar in javascript
 		$avatar_size = 32;
 		
-		//get new comments
+		//get new comments on published, non-password-protected posts only
+		$load_time = sanitize_text_field( wp_unslash( $load_time ) );
 		if ($user_ID) {
-			$comments = $wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE (comment_approved = '1' OR ( user_id = %d AND comment_approved = '0' ))  AND comment_date_gmt > %s ORDER BY comment_date_gmt DESC LIMIT $number", $user_ID, $load_time));
+			$comments = $wpdb->get_results($wpdb->prepare("SELECT c.* FROM {$wpdb->comments} AS c INNER JOIN {$wpdb->posts} AS p ON p.ID = c.comment_post_ID WHERE p.post_status = 'publish' AND p.post_password = '' AND (c.comment_approved = '1' OR ( c.user_id = %d AND c.comment_approved = '0' )) AND c.comment_date_gmt > %s ORDER BY c.comment_date_gmt DESC LIMIT %d", $user_ID, $load_time, $number));
 		} else if ( empty($comment_author) ) {
-			$comments = $wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE comment_approved = '1' AND comment_date_gmt > %s ORDER BY comment_date_gmt DESC LIMIT $number", $load_time));
+			$comments = $wpdb->get_results($wpdb->prepare("SELECT c.* FROM {$wpdb->comments} AS c INNER JOIN {$wpdb->posts} AS p ON p.ID = c.comment_post_ID WHERE p.post_status = 'publish' AND p.post_password = '' AND c.comment_approved = '1' AND c.comment_date_gmt > %s ORDER BY c.comment_date_gmt DESC LIMIT %d", $load_time, $number));
 		} else {
-			$comments = $wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE (comment_approved = '1' OR ( comment_author = %s AND comment_author_email = %s AND comment_approved = '0' ) ) AND comment_date_gmt > %s ORDER BY comment_date_gmt DESC LIMIT $number", $comment_author, $comment_author_email, $load_time));
+			$comments = $wpdb->get_results($wpdb->prepare("SELECT c.* FROM {$wpdb->comments} AS c INNER JOIN {$wpdb->posts} AS p ON p.ID = c.comment_post_ID WHERE p.post_status = 'publish' AND p.post_password = '' AND (c.comment_approved = '1' OR ( c.comment_author = %s AND c.comment_author_email = %s AND c.comment_approved = '0' ) ) AND c.comment_date_gmt > %s ORDER BY c.comment_date_gmt DESC LIMIT %d", $comment_author, $comment_author_email, $load_time, $number));
 		}
 		$number_of_new_comments = count($comments);
 
@@ -377,9 +421,12 @@ class PulsePressAjax {
 	function get_latest_votes() {
 		$visible_posts =  isset($_GET['vp'])? (array)$_GET['vp'] : array();
 		
-		$loaded = strtotime( $_GET['load_time'] ); 
-		$updated_date = pulse_press_get_option( 'votes_updated' );
-		$updated = strtotime( $updated_date );
+		$loaded       = isset( $_GET['load_time'] ) ? strtotime( sanitize_text_field( wp_unslash( $_GET['load_time'] ) ) ) : 0;
+		$updated_date = get_option( 'pulse_press_votes_updated', '' );
+		if ( '' === $updated_date ) {
+			$updated_date = pulse_press_get_option( 'votes_updated' );
+		}
+		$updated = $updated_date ? strtotime( $updated_date ) : 0;
 		
 		/* todo: only run the update if there is any new votes */
 		if($loaded < $updated):

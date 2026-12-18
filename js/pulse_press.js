@@ -146,6 +146,9 @@ jQuery(function($) {
 	* Check for new posts and loads them inline
 	*/
 	function getPosts(showNotification){
+		if (document.hidden) {
+			return;
+		}
 		if (showNotification == null) {
 			showNotification = true;
 		}
@@ -201,6 +204,9 @@ jQuery(function($) {
 	* Check for new comments and loads them inline and into the recent-comments widgets
 	*/
 	function getComments(showNotification){
+		if (document.hidden) {
+			return;
+		}
 		if (showNotification == null) {
 			showNotification = true;
 		}
@@ -234,6 +240,9 @@ jQuery(function($) {
 	*/
 	
 	function getVotes(showNotification){
+		if (document.hidden) {
+			return;
+		}
 		if (showNotification == null) {
 			showNotification = true;
 		}
@@ -604,7 +613,7 @@ jQuery(function($) {
 		alink.hover(function(e){
 			this.t = this.title;
 			this.title = "";
-			$("body").append("<div id='tooltip'>"+ this.t +"</div>");
+			$("<div id='tooltip'></div>").text(this.t).appendTo("body");
 			$("#tooltip")
 				.css("top",(e.pageY - yOffset) + "px")
 				.css("left",(e.pageX + xOffset) + "px")

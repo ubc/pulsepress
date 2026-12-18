@@ -1,4 +1,7 @@
 <?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 add_action( 'admin_menu', array( 'PulsePressOptions', 'init' ) );
 add_action( 'admin_init', array( 'PulsePressOptions', 'admin_init' ) );
@@ -16,6 +19,9 @@ class PulsePressOptions {
 	}
 	
 	static function page() {
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'pulse_press' ) );
+		}
 		global $pulse_press_options;
 				
 		$options = pulse_press_options();
@@ -310,9 +316,9 @@ function pulse_press_options_help($contextual_help, $screen_id, $screen) {
 
 	
 	if ($screen_id == 'appearance_page_pulse_press-options-page') {
-
-		$contextual_help .= '<a href="?page=pulse_press-options-page&update_custom_field_table=1">'.__('Update custom field to mach database','pulse_press').'</a><br />';
-		$contextual_help .="db version: ". pulse_press_get_option( 'db_version');
+		$rebuild_url      = wp_nonce_url( admin_url( 'themes.php?page=pulse_press-options-page&update_custom_field_table=1' ), 'pulse_press_update_custom_fields' );
+		$contextual_help .= '<a href="' . esc_url( $rebuild_url ) . '">' . esc_html__( 'Update custom field to match database', 'pulse_press' ) . '</a><br />';
+		$contextual_help .= 'db version: ' . esc_html( (string) pulse_press_get_option( 'db_version' ) );
 	}
 	return $contextual_help;
 }
